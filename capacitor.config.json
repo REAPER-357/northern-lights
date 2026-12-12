@@ -1,0 +1,8 @@
+{
+  "appId": "com.reaper357.northernlights",
+  "appName": "Northern Lights",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
