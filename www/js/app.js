@@ -7,6 +7,8 @@ const state = {
   theme: localStorage.getItem("nl_theme") || "black",
   accent: localStorage.getItem("nl_accent") || "#38bdf8",
   highlight: localStorage.getItem("nl_highlight") || "#facc15",
+  invertPdf: localStorage.getItem("nl_invert_pdf") === "true", // Default: false (normal colors)
+  scrollMode: localStorage.getItem("nl_scroll_mode") === "continuous", // Default: false (single page)
   docKey: null,
   docType: null, // 'pdf' | 'docx' | 'doc' | 'xls'
   pdfDoc: null,
@@ -15,14 +17,13 @@ const state = {
   totalPages: 1,
   swapPage: null,
   zoom: 1.0,
+  baseWidth: 0,
   zoomLocked: false,
-  invertPdf: true,
-  scrollMode: false, // false = single page, true = continuous scroll
   barVisible: true,
-  modalMode: "goto" // 'goto' | 'setSwap'
+  modalMode: "goto",
+  pageObserver: null
 };
 
-// --- DOM ELEMENTS ---
 const el = (id) => document.getElementById(id);
 
 // --- INITIALIZATION ---
@@ -35,7 +36,6 @@ function init() {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
   }
 
-  // Hide emblem splash screen smoothly
   setTimeout(() => {
     const splash = el("splashScreen");
     splash.classList.add("opacity-0", "pointer-events-none");
@@ -43,7 +43,7 @@ function init() {
   }, 600);
 }
 
-// --- THEME, ACCENT & HIGHLIGHT ---
+// --- THEME, ACCENT, HIGHLIGHT & READING SETTINGS ---
 function applyAppearance() {
   document.documentElement.setAttribute("data-theme", state.theme);
   document.documentElement.style.setProperty("--accent", state.accent);
@@ -52,19 +52,37 @@ function applyAppearance() {
   el("accentPicker").value = state.accent;
   el("highlightPicker").value = state.highlight;
 
+  // Highlight active Theme button
   document.querySelectorAll(".theme-btn").forEach((btn) => {
     const active = btn.dataset.themeChoice === state.theme;
     btn.style.borderColor = active ? state.accent : "";
     btn.style.boxShadow = active ? `0 0 0 1px ${state.accent}` : "";
   });
 
-  // Auto-apply PDF inversion in black/dark themes if enabled
+  // Highlight active Scroll Mode button in Settings
+  document.querySelectorAll(".scroll-mode-btn").forEach((btn) => {
+    const isCont = btn.dataset.scrollChoice === "continuous";
+    const active = isCont === state.scrollMode;
+    btn.style.borderColor = active ? state.accent : "";
+    btn.style.boxShadow = active ? `0 0 0 1px ${state.accent}` : "";
+  });
+
+  // Highlight active PDF Invert button in Settings
+  document.querySelectorAll(".invert-mode-btn").forEach((btn) => {
+    const isInv = btn.dataset.invertChoice === "inverted";
+    const active = isInv === state.invertPdf;
+    btn.style.borderColor = active ? state.accent : "";
+    btn.style.boxShadow = active ? `0 0 0 1px ${state.accent}` : "";
+  });
+
+  // Apply PDF inversion ONLY when explicitly enabled
   const pdfWrapper = el("pdfCanvasWrapper");
-  if (state.invertPdf && (state.theme === "black" || state.theme === "dark")) {
+  if (state.invertPdf) {
     pdfWrapper.classList.add("pdf-inverted");
   } else {
     pdfWrapper.classList.remove("pdf-inverted");
   }
+
   updateToggleButtonStates();
 }
 
@@ -72,12 +90,8 @@ function updateToggleButtonStates() {
   el("zoomLockBtn").style.color = state.zoomLocked ? state.accent : "";
   el("zoomLockBtn").style.borderColor = state.zoomLocked ? state.accent : "";
 
-  const invertActive = state.invertPdf && (state.theme === "black" || state.theme === "dark");
-  el("invertPdfBtn").style.color = invertActive ? state.accent : "";
-  el("invertPdfBtn").style.borderColor = invertActive ? state.accent : "";
-
-  el("scrollModeBtn").style.color = state.scrollMode ? state.accent : "";
-  el("scrollModeBtn").style.borderColor = state.scrollMode ? state.accent : "";
+  el("invertPdfBtn").style.color = state.invertPdf ? state.accent : "";
+  el("invertPdfBtn").style.borderColor = state.invertPdf ? state.accent : "";
 }
 
 // --- DOCUMENT PERSISTENCE ---
@@ -159,7 +173,11 @@ async function handleFileSelect(file) {
   state.swapPage = saved?.swapPage || null;
   state.zoom = saved?.zoom || 1.0;
 
-  // Reset wrappers
+  if (state.pageObserver) {
+    state.pageObserver.disconnect();
+    state.pageObserver = null;
+  }
+
   el("pdfCanvasWrapper").innerHTML = "";
   el("richDocWrapper").innerHTML = "";
   el("pdfCanvasWrapper").classList.add("hidden");
@@ -196,7 +214,7 @@ async function handleFileSelect(file) {
   openViewer();
 }
 
-// --- PDF RENDERER ---
+// --- PDF RENDERER (SINGLE PAGE & LAZY CONTINUOUS SCROLL) ---
 async function loadPdf(arrayBuffer) {
   const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
   state.pdfDoc = await loadingTask.promise;
@@ -204,8 +222,8 @@ async function loadPdf(arrayBuffer) {
   if (state.currentPage > state.totalPages) state.currentPage = 1;
 
   updatePageControls();
-  applyZoom();
   await renderPdfView();
+  applyZoom();
 }
 
 async function renderPdfView() {
@@ -213,22 +231,86 @@ async function renderPdfView() {
   const wrapper = el("pdfCanvasWrapper");
   wrapper.innerHTML = "";
 
-  if (state.scrollMode) {
-    // Render all pages sequentially for continuous scroll
-    for (let p = 1; p <= state.totalPages; p++) {
-      await appendPdfPageCanvas(wrapper, p);
-    }
-    const targetCanvas = wrapper.querySelector(`[data-page="${state.currentPage}"]`);
-    if (targetCanvas) targetCanvas.scrollIntoView({ behavior: "instant" });
-  } else {
-    // Single-page focused view (fast & crisp)
-    await appendPdfPageCanvas(wrapper, state.currentPage);
-    el("viewerStage").scrollTop = 0;
+  if (state.pageObserver) {
+    state.pageObserver.disconnect();
+    state.pageObserver = null;
   }
+
+  const firstPage = await state.pdfDoc.getPage(1);
+  const unscaled = firstPage.getViewport({ scale: 1 });
+  const stageWidth = Math.min(window.innerWidth - 16, 950);
+  state.baseWidth = stageWidth;
+  const aspect = unscaled.height / unscaled.width;
+  const estHeight = Math.round(stageWidth * aspect);
+
+  if (state.scrollMode) {
+    // Build lightweight page slots for all pages and lazy-render as user scrolls
+    for (let p = 1; p <= state.totalPages; p++) {
+      const slot = document.createElement("div");
+      slot.dataset.page = p;
+      slot.dataset.rendered = "false";
+      slot.style.width = `${stageWidth}px`;
+      slot.style.minHeight = `${estHeight}px`;
+      slot.className = "pdf-page-slot relative flex items-center justify-center bg-surface2/40 shadow-md";
+      slot.innerHTML = `<span class="text-xs font-mono text-muted">Page ${p}</span>`;
+      wrapper.appendChild(slot);
+    }
+
+    state.pageObserver = new IntersectionObserver(
+      (entries) => {
+        let bestVisiblePage = null;
+        let maxRatio = 0;
+
+        for (const entry of entries) {
+          const slot = entry.target;
+          const pNum = Number(slot.dataset.page);
+          if (entry.isIntersecting) {
+            if (slot.dataset.rendered === "false") {
+              slot.dataset.rendered = "pending";
+              renderPdfIntoSlot(slot, pNum);
+            }
+            if (entry.intersectionRatio > maxRatio) {
+              maxRatio = entry.intersectionRatio;
+              bestVisiblePage = pNum;
+            }
+          }
+        }
+
+        if (bestVisiblePage && bestVisiblePage !== state.currentPage) {
+          state.currentPage = bestVisiblePage;
+          updatePageControls();
+          saveDocMeta();
+        }
+      },
+      {
+        root: el("viewerStage"),
+        rootMargin: "300px 0px",
+        threshold: [0.1, 0.5, 0.8]
+      }
+    );
+
+    wrapper.querySelectorAll(".pdf-page-slot").forEach((slot) => state.pageObserver.observe(slot));
+
+    const targetSlot = wrapper.querySelector(`[data-page="${state.currentPage}"]`);
+    if (targetSlot) {
+      targetSlot.scrollIntoView({ behavior: "instant" });
+    }
+  } else {
+    // Single-page focused view
+    const slot = document.createElement("div");
+    slot.dataset.page = state.currentPage;
+    slot.className = "pdf-page-slot flex items-center justify-center shadow-md";
+    wrapper.appendChild(slot);
+    await renderPdfIntoSlot(slot, state.currentPage);
+    el("viewerStage").scrollTop = 0;
+    el("viewerStage").scrollLeft = 0;
+  }
+
   saveDocMeta();
 }
 
-async function appendPdfPageCanvas(container, pageNum) {
+async function renderPdfIntoSlot(slot, pageNum) {
+  if (!state.pdfDoc) return;
   const page = await state.pdfDoc.getPage(pageNum);
   const stageWidth = Math.min(window.innerWidth - 16, 950);
   const unscaledViewport = page.getViewport({ scale: 1 });
@@ -237,14 +319,18 @@ async function appendPdfPageCanvas(container, pageNum) {
   const viewport = page.getViewport({ scale: baseScale * dpr });
 
   const canvas = document.createElement("canvas");
-  canvas.dataset.page = pageNum;
   canvas.width = viewport.width;
   canvas.height = viewport.height;
-  canvas.style.width = `${viewport.width / dpr}px`;
-  canvas.style.height = `${viewport.height / dpr}px`;
-  canvas.className = "shadow-md bg-white";
+  canvas.style.width = "100%";
+  canvas.style.height = "auto";
+  canvas.className = "block bg-white";
 
-  container.appendChild(canvas);
+  slot.style.width = `${viewport.width / dpr}px`;
+  slot.style.minHeight = "auto";
+  slot.innerHTML = "";
+  slot.appendChild(canvas);
+  slot.dataset.rendered = "true";
+
   const ctx = canvas.getContext("2d");
   await page.render({ canvasContext: ctx, viewport }).promise;
 }
@@ -254,11 +340,11 @@ async function loadDocx(arrayBuffer) {
   const result = await window.mammoth.convertToHtml({ arrayBuffer });
   const wrapper = el("richDocWrapper");
   wrapper.innerHTML = `<article class="doc-prose">${result.value}</article>`;
+  state.baseWidth = Math.min(window.innerWidth, 820);
   applyZoom();
 }
 
 function loadLegacyDoc(arrayBuffer) {
-  // Best-effort readable ASCII/UTF-8 text extraction for legacy binary .doc
   const bytes = new Uint8Array(arrayBuffer);
   let text = "";
   for (let i = 0; i < bytes.length; i++) {
@@ -275,6 +361,7 @@ function loadLegacyDoc(arrayBuffer) {
       </div>
       <pre class="whitespace-pre-wrap font-sans text-sm">${escapeHtml(cleaned)}</pre>
     </div>`;
+  state.baseWidth = Math.min(window.innerWidth, 820);
   applyZoom();
 }
 
@@ -292,6 +379,7 @@ function loadSpreadsheet(arrayBuffer) {
     tabsBar.appendChild(btn);
     if (idx === 0) renderSheet(name, btn);
   });
+  state.baseWidth = window.innerWidth;
   applyZoom();
 }
 
@@ -312,7 +400,7 @@ function renderSheet(sheetName, activeBtn) {
 function updatePageControls() {
   el("currPageNum").textContent = state.currentPage;
   el("totalPageNum").textContent = state.totalPages;
-  el("swapTargetLabel").textContent = state.swapPage ? `⇄ ${state.swapPage}` : "Set Target";
+  el("swapTargetLabel").textContent = state.swapPage ? `⇄ ${state.swapPage}` : "Set";
 }
 
 async function goToPage(target) {
@@ -326,12 +414,16 @@ async function goToPage(target) {
   }
 
   updatePageControls();
+
   if (state.scrollMode) {
-    const targetCanvas = el("pdfCanvasWrapper").querySelector(`[data-page="${page}"]`);
-    if (targetCanvas) targetCanvas.scrollIntoView({ behavior: "smooth" });
+    const targetSlot = el("pdfCanvasWrapper").querySelector(`[data-page="${page}"]`);
+    if (targetSlot) {
+      targetSlot.scrollIntoView({ behavior: "smooth" });
+    }
     saveDocMeta();
   } else {
     await renderPdfView();
+    applyZoom();
   }
 }
 
@@ -342,32 +434,80 @@ async function handleSwapPages() {
   }
   const previousPage = state.currentPage;
   const destinationPage = state.swapPage;
-  state.swapPage = previousPage; // Swap places!
+  state.swapPage = previousPage;
   await goToPage(destinationPage);
   updatePageControls();
   saveDocMeta();
 }
 
-// --- ZOOM & PINCH-TO-ZOOM ---
-function applyZoom() {
-  state.zoom = Math.max(0.5, Math.min(4.0, Number(state.zoom.toFixed(2))));
-  el("zoomContainer").style.transform = `scale(${state.zoom})`;
-  el("zoomResetBtn").textContent = `${Math.round(state.zoom * 100)}%`;
+// --- TRUE FOCAL-POINT ZOOM & PINCH-TO-ZOOM ---
+function applyZoom(focalClientX = null, focalClientY = null) {
+  const stage = el("viewerStage");
+  const container = el("zoomContainer");
+  const prevZoom = Number(container.dataset.zoom || 1);
+  const newZoom = Math.max(0.5, Math.min(4.0, Number(state.zoom.toFixed(3))));
+  state.zoom = newZoom;
+
+  const rect = stage.getBoundingClientRect();
+  const focusX = focalClientX !== null ? focalClientX - rect.left : rect.width / 2;
+  const focusY = focalClientY !== null ? focalClientY - rect.top : rect.height / 2;
+
+  // Content coordinates under the focal point before resizing
+  const contentX = stage.scrollLeft + focusX;
+  const contentY = stage.scrollTop + focusY;
+
+  // Resize actual layout width so scrolling reaches all edges naturally
+  const baseW = state.baseWidth || Math.min(window.innerWidth - 16, 950);
+  if (newZoom === 1) {
+    container.style.width = "100%";
+  } else {
+    container.style.width = `${Math.round(baseW * newZoom + 16)}px`;
+  }
+
+  // Scale PDF page slots cleanly
+  el("pdfCanvasWrapper").querySelectorAll(".pdf-page-slot").forEach((slot) => {
+    slot.style.width = `${Math.round(baseW * newZoom)}px`;
+  });
+
+  if (state.docType !== "pdf") {
+    el("richDocWrapper").style.zoom = newZoom;
+  }
+
+  container.dataset.zoom = newZoom;
+
+  // Keep the pinched/focused point pinned under the user's fingers
+  const ratio = newZoom / prevZoom;
+  stage.scrollLeft = Math.max(0, contentX * ratio - focusX);
+  stage.scrollTop = Math.max(0, contentY * ratio - focusY);
+
+  el("zoomResetBtn").textContent = `${Math.round(newZoom * 100)}%`;
   saveDocMeta();
 }
 
-function setupPinchZoom() {
+function setupGestures() {
   const stage = el("viewerStage");
   let initialDist = 0;
   let initialZoom = 1;
+  let isPinching = false;
+
+  // Single-finger swipe tracking for Single Page mode
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let touchStartTime = 0;
 
   stage.addEventListener("touchstart", (e) => {
     if (e.touches.length === 2) {
+      isPinching = true;
       initialDist = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY
       );
       initialZoom = state.zoom;
+    } else if (e.touches.length === 1) {
+      isPinching = false;
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+      touchStartTime = Date.now();
     }
   }, { passive: true });
 
@@ -377,8 +517,47 @@ function setupPinchZoom() {
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY
       );
+      const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+
       state.zoom = initialZoom * (dist / initialDist);
-      applyZoom();
+      applyZoom(midX, midY);
+    }
+  }, { passive: true });
+
+  stage.addEventListener("touchend", (e) => {
+    if (isPinching) {
+      if (e.touches.length === 0) isPinching = false;
+      return;
+    }
+
+    if (e.changedTouches.length === 1) {
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      const dt = Date.now() - touchStartTime;
+
+      // Horizontal swipe to turn pages in Single Page mode when not zoomed in
+      if (
+        state.docType === "pdf" &&
+        !state.scrollMode &&
+        state.zoom <= 1.05 &&
+        dt < 350 &&
+        Math.abs(dx) > 65 &&
+        Math.abs(dx) > Math.abs(dy) * 1.5
+      ) {
+        if (dx < 0) {
+          goToPage(state.currentPage + 1);
+        } else {
+          goToPage(state.currentPage - 1);
+        }
+        return;
+      }
+
+      // Quick tap toggles top bar visibility
+      if (dt < 220 && Math.abs(dx) < 12 && Math.abs(dy) < 12) {
+        state.barVisible = !state.barVisible;
+        el("viewerTopBar").classList.toggle("-translate-y-full", !state.barVisible);
+      }
     }
   }, { passive: true });
 }
@@ -441,7 +620,7 @@ function bindEvents() {
     }
   });
 
-  // Zoom & Toggles
+  // Zoom & Top Bar Toggles
   el("zoomInBtn").addEventListener("click", () => { state.zoom += 0.25; applyZoom(); });
   el("zoomOutBtn").addEventListener("click", () => { state.zoom -= 0.25; applyZoom(); });
   el("zoomResetBtn").addEventListener("click", () => { state.zoom = 1.0; applyZoom(); });
@@ -451,13 +630,10 @@ function bindEvents() {
   });
   el("invertPdfBtn").addEventListener("click", () => {
     state.invertPdf = !state.invertPdf;
+    localStorage.setItem("nl_invert_pdf", String(state.invertPdf));
     applyAppearance();
   });
-  el("scrollModeBtn").addEventListener("click", async () => {
-    state.scrollMode = !state.scrollMode;
-    updateToggleButtonStates();
-    await renderPdfView();
-  });
+
   el("fullscreenBtn").addEventListener("click", () => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen().catch(() => {});
@@ -466,22 +642,14 @@ function bindEvents() {
     }
   });
 
-  // Tap document stage to auto-hide/show slim top bar
-  let tapStart = 0;
-  el("viewerStage").addEventListener("pointerdown", () => { tapStart = Date.now(); });
-  el("viewerStage").addEventListener("pointerup", (e) => {
-    if (Date.now() - tapStart < 220 && e.target.closest("#viewerStage")) {
-      state.barVisible = !state.barVisible;
-      el("viewerTopBar").classList.toggle("-translate-y-full", !state.barVisible);
-    }
-  });
+  setupGestures();
 
-  setupPinchZoom();
-
-  // Settings Modal
+  // Settings Modal (openable from Home OR directly inside Viewer)
   el("openSettingsBtn").addEventListener("click", () => el("settingsModal").classList.remove("hidden"));
+  el("viewerSettingsBtn").addEventListener("click", () => el("settingsModal").classList.remove("hidden"));
   el("closeSettingsBtn").addEventListener("click", () => el("settingsModal").classList.add("hidden"));
 
+  // Theme Selection
   document.querySelectorAll(".theme-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.theme = btn.dataset.themeChoice;
@@ -490,6 +658,31 @@ function bindEvents() {
     });
   });
 
+  // Reading Mode Selection (Single Page vs Continuous Scroll)
+  document.querySelectorAll(".scroll-mode-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const wantContinuous = btn.dataset.scrollChoice === "continuous";
+      if (wantContinuous === state.scrollMode) return;
+      state.scrollMode = wantContinuous;
+      localStorage.setItem("nl_scroll_mode", wantContinuous ? "continuous" : "single");
+      applyAppearance();
+      if (state.docType === "pdf" && state.pdfDoc) {
+        await renderPdfView();
+        applyZoom();
+      }
+    });
+  });
+
+  // PDF Invert Selection in Settings (Normal vs Inverted)
+  document.querySelectorAll(".invert-mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.invertPdf = btn.dataset.invertChoice === "inverted";
+      localStorage.setItem("nl_invert_pdf", String(state.invertPdf));
+      applyAppearance();
+    });
+  });
+
+  // Accent & Highlight Pickers
   el("accentPicker").addEventListener("input", (e) => {
     state.accent = e.target.value;
     localStorage.setItem("nl_accent", state.accent);

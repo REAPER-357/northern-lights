@@ -40,9 +40,6 @@
     <symbol id="icon-contrast" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="12" cy="12" r="10"/><path d="M12 2a10 10 0 0 0 0 20V2z" fill="currentColor"/>
     </symbol>
-    <symbol id="icon-scroll" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M8 3v18M16 3v18M4 7h4M4 17h4M16 7h4M16 17h4"/>
-    </symbol>
     <symbol id="icon-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/>
     </symbol>
@@ -100,77 +97,84 @@
 
   <!-- FULL-SCREEN DOCUMENT VIEWER -->
   <div id="viewerView" class="hidden fixed inset-0 z-30 bg-bg flex flex-col h-screen w-screen">
-    <!-- SLIM AUTO-HIDING TOP BAR -->
-    <div id="viewerTopBar" class="z-40 bg-surface/95 backdrop-blur border-b border-border px-2 py-1.5 flex items-center justify-between gap-1.5 transition-transform duration-200 shrink-0">
-      <!-- Left: Back & Doc Title -->
-      <div class="flex items-center gap-1.5 min-w-0">
-        <button id="closeViewerBtn" class="p-1.5 rounded-lg bg-surface2 border border-border text-text hover:border-accent shrink-0" title="Back to Library">
-          <svg class="w-4 h-4"><use href="#icon-back"/></svg>
-        </button>
-        <span id="viewerTitle" class="text-xs font-medium truncate max-w-[100px] sm:max-w-[180px] text-muted">Document</span>
+    <!-- COMPACT 2-ROW AUTO-HIDING TOP BAR (NEVER CUT OFF ON MOBILE) -->
+    <div id="viewerTopBar" class="z-40 bg-surface/95 backdrop-blur border-b border-border px-2.5 py-1.5 flex flex-col gap-1.5 transition-transform duration-200 shrink-0">
+      <!-- Row 1: Back, Title, Settings, Fullscreen -->
+      <div class="flex items-center justify-between gap-2 w-full">
+        <div class="flex items-center gap-2 min-w-0 flex-1">
+          <button id="closeViewerBtn" class="p-1.5 rounded-lg bg-surface2 border border-border text-text hover:border-accent shrink-0" title="Back to Library">
+            <svg class="w-4 h-4"><use href="#icon-back"/></svg>
+          </button>
+          <span id="viewerTitle" class="text-xs font-semibold truncate text-text">Document</span>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="viewerSettingsBtn" class="p-1.5 rounded-lg bg-surface2 border border-border text-text hover:border-accent" title="Settings">
+            <svg class="w-4 h-4"><use href="#icon-settings"/></svg>
+          </button>
+          <button id="fullscreenBtn" class="p-1.5 rounded-lg bg-surface2 border border-border text-text hover:border-accent" title="Toggle True Fullscreen">
+            <svg class="w-4 h-4"><use href="#icon-fullscreen"/></svg>
+          </button>
+        </div>
       </div>
 
-      <!-- Center: Current / Total + Dual-Page Quick Swap Button -->
-      <div id="pageNavGroup" class="flex items-center gap-1 bg-surface2 border border-border rounded-lg px-1.5 py-0.5">
-        <button id="prevPageBtn" class="p-1 text-text hover:text-accent" title="Previous Page">
-          <svg class="w-4 h-4"><use href="#icon-chevron-left"/></svg>
-        </button>
+      <!-- Row 2: Page Nav + Dual-Page Swap + Zoom Controls -->
+      <div class="flex items-center justify-between gap-1.5 w-full overflow-x-auto no-scrollbar">
+        <!-- Page Controls & Dual-Page Quick Swap -->
+        <div id="pageNavGroup" class="flex items-center gap-1 bg-surface2 border border-border rounded-lg px-1 py-0.5 shrink-0">
+          <button id="prevPageBtn" class="p-1 text-text hover:text-accent" title="Previous Page">
+            <svg class="w-4 h-4"><use href="#icon-chevron-left"/></svg>
+          </button>
 
-        <button id="currentPageBtn" class="text-xs font-mono font-semibold px-1.5 py-0.5 rounded hover:bg-surface text-text" title="Tap to jump to a specific page">
-          <span id="currPageNum">1</span> / <span id="totalPageNum">1</span>
-        </button>
+          <button id="currentPageBtn" class="text-xs font-mono font-semibold px-1.5 py-0.5 rounded hover:bg-surface text-text whitespace-nowrap" title="Tap to jump to a specific page">
+            <span id="currPageNum">1</span>/<span id="totalPageNum">1</span>
+          </button>
 
-        <button id="nextPageBtn" class="p-1 text-text hover:text-accent" title="Next Page">
-          <svg class="w-4 h-4"><use href="#icon-chevron-right"/></svg>
-        </button>
+          <button id="nextPageBtn" class="p-1 text-text hover:text-accent" title="Next Page">
+            <svg class="w-4 h-4"><use href="#icon-chevron-right"/></svg>
+          </button>
 
-        <div class="h-4 w-[1px] bg-border mx-0.5"></div>
+          <div class="h-4 w-[1px] bg-border mx-0.5"></div>
 
-        <!-- DUAL-PAGE SWAP BUTTON -->
-        <button id="swapPageBtn" class="flex items-center gap-1 px-2 py-0.5 rounded bg-accent text-black font-bold text-xs shadow-sm active:scale-95 transition-transform" title="Swap between current page and target page (long-press or edit icon to set target)">
-          <svg class="w-3.5 h-3.5"><use href="#icon-swap"/></svg>
-          <span id="swapTargetLabel">Set</span>
-        </button>
-        <button id="editSwapTargetBtn" class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-surface border border-border text-muted hover:text-accent" title="Set target swap page">
-          #
-        </button>
-      </div>
+          <button id="swapPageBtn" class="flex items-center gap-1 px-2 py-1 rounded bg-accent text-black font-bold text-xs whitespace-nowrap active:scale-95 transition-transform" title="Swap between current page and target page">
+            <svg class="w-3.5 h-3.5 shrink-0"><use href="#icon-swap"/></svg>
+            <span id="swapTargetLabel">Set</span>
+          </button>
+          <button id="editSwapTargetBtn" class="text-xs font-mono px-1.5 py-1 rounded bg-surface border border-border text-muted hover:text-accent" title="Set target swap page">
+            #
+          </button>
+        </div>
 
-      <!-- Right: Zoom Controls, Lock, Dark Invert, Mode, Fullscreen -->
-      <div class="flex items-center gap-1 shrink-0">
-        <button id="zoomOutBtn" class="p-1.5 rounded-lg bg-surface2 border border-border text-text hover:border-accent" title="Zoom Out">
-          <svg class="w-4 h-4"><use href="#icon-zoom-out"/></svg>
-        </button>
-        <button id="zoomResetBtn" class="text-[11px] font-mono px-1.5 py-1 rounded-lg bg-surface2 border border-border text-text min-w-[42px] text-center" title="Reset Zoom">
-          100%
-        </button>
-        <button id="zoomInBtn" class="p-1.5 rounded-lg bg-surface2 border border-border text-text hover:border-accent" title="Zoom In">
-          <svg class="w-4 h-4"><use href="#icon-zoom-in"/></svg>
-        </button>
-        <button id="zoomLockBtn" class="p-1.5 rounded-lg bg-surface2 border border-border text-muted hover:border-accent" title="Lock Zoom Across Pages">
-          <svg class="w-4 h-4"><use href="#icon-lock"/></svg>
-        </button>
-        <button id="invertPdfBtn" class="p-1.5 rounded-lg bg-surface2 border border-border text-muted hover:border-accent" title="Invert PDF Colors for Dark/Black Theme">
-          <svg class="w-4 h-4"><use href="#icon-contrast"/></svg>
-        </button>
-        <button id="scrollModeBtn" class="p-1.5 rounded-lg bg-surface2 border border-border text-muted hover:border-accent" title="Toggle Single Page / Continuous Scroll">
-          <svg class="w-4 h-4"><use href="#icon-scroll"/></svg>
-        </button>
-        <button id="fullscreenBtn" class="p-1.5 rounded-lg bg-surface2 border border-border text-text hover:border-accent" title="Toggle True Fullscreen">
-          <svg class="w-4 h-4"><use href="#icon-fullscreen"/></svg>
-        </button>
+        <!-- Zoom & Quick Toggles -->
+        <div class="flex items-center gap-1 shrink-0">
+          <button id="zoomOutBtn" class="p-1.5 rounded-lg bg-surface2 border border-border text-text hover:border-accent" title="Zoom Out">
+            <svg class="w-3.5 h-3.5"><use href="#icon-zoom-out"/></svg>
+          </button>
+          <button id="zoomResetBtn" class="text-[11px] font-mono px-1.5 py-1 rounded-lg bg-surface2 border border-border text-text min-w-[40px] text-center" title="Reset Zoom">
+            100%
+          </button>
+          <button id="zoomInBtn" class="p-1.5 rounded-lg bg-surface2 border border-border text-text hover:border-accent" title="Zoom In">
+            <svg class="w-3.5 h-3.5"><use href="#icon-zoom-in"/></svg>
+          </button>
+          <button id="zoomLockBtn" class="p-1.5 rounded-lg bg-surface2 border border-border text-muted hover:border-accent" title="Lock Zoom Across Pages">
+            <svg class="w-3.5 h-3.5"><use href="#icon-lock"/></svg>
+          </button>
+          <button id="invertPdfBtn" class="p-1.5 rounded-lg bg-surface2 border border-border text-muted hover:border-accent" title="Invert PDF Colors">
+            <svg class="w-3.5 h-3.5"><use href="#icon-contrast"/></svg>
+          </button>
+        </div>
       </div>
     </div>
 
-    <!-- VIEWPORT STAGE (PINCH ZOOM & TAP TO TOGGLE BAR) -->
-    <div id="viewerStage" class="flex-1 overflow-auto relative touch-pan-x touch-pan-y flex justify-center items-start bg-bg">
-      <div id="zoomContainer" class="origin-top transition-transform duration-75">
+    <!-- VIEWPORT STAGE (FOCAL PINCH ZOOM, SWIPE PAGES & TAP TO TOGGLE BAR) -->
+    <div id="viewerStage" class="flex-1 overflow-auto relative bg-bg select-none">
+      <div id="zoomContainer" class="min-w-full min-h-full flex flex-col items-center">
         <div id="pdfCanvasWrapper" class="flex flex-col items-center gap-3 py-3"></div>
-        <div id="richDocWrapper" class="hidden"></div>
+        <div id="richDocWrapper" class="hidden w-full"></div>
       </div>
     </div>
 
-    <!-- XLS MULTI-SHEET BAR (SHOWN ONLY FOR SPREADSHEETS) -->
+    <!-- XLS MULTI-SHEET BAR -->
     <div id="sheetTabsBar" class="hidden bg-surface border-t border-border px-2 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"></div>
   </div>
 
@@ -188,12 +192,12 @@
 
   <!-- SETTINGS MODAL WITH LARGE EMBLEM AT TOP -->
   <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-    <div class="bg-surface border border-border rounded-2xl p-6 w-full max-w-md max-h-[90vh] overflow-y-auto space-y-6">
+    <div class="bg-surface border border-border rounded-2xl p-6 w-full max-w-md max-h-[90vh] overflow-y-auto space-y-5">
       <!-- Large Emblem at Top of Settings -->
       <div class="flex flex-col items-center text-center border-b border-border pb-4">
         <img src="./icon.png" alt="Northern Lights Emblem" class="w-24 h-24 rounded-2xl object-contain bg-surface2 border border-border mb-3" />
         <h2 class="text-lg font-bold text-text">Northern Lights</h2>
-        <p class="text-xs text-muted">Version 1.0.0 &bull; Offline Viewer</p>
+        <p class="text-xs text-muted">Version 1.0.1 &bull; Offline Viewer</p>
       </div>
 
       <!-- Theme Selector: Black, Dark, Light -->
@@ -203,6 +207,24 @@
           <button data-theme-choice="black" class="theme-btn py-2 px-3 rounded-xl border border-border bg-black text-white text-xs font-semibold">Black</button>
           <button data-theme-choice="dark" class="theme-btn py-2 px-3 rounded-xl border border-border bg-[#1a1d24] text-slate-100 text-xs font-semibold">Dark</button>
           <button data-theme-choice="light" class="theme-btn py-2 px-3 rounded-xl border border-border bg-slate-100 text-slate-900 text-xs font-semibold">Light</button>
+        </div>
+      </div>
+
+      <!-- Reading Mode: Single Page vs Continuous Scroll -->
+      <div class="space-y-2">
+        <label class="text-xs font-semibold uppercase tracking-wider text-muted">Page Navigation Mode</label>
+        <div class="grid grid-cols-2 gap-2">
+          <button data-scroll-choice="single" class="scroll-mode-btn py-2 px-3 rounded-xl border border-border bg-surface2 text-text text-xs font-semibold">Single Page (Swipe)</button>
+          <button data-scroll-choice="continuous" class="scroll-mode-btn py-2 px-3 rounded-xl border border-border bg-surface2 text-text text-xs font-semibold">Continuous Scroll</button>
+        </div>
+      </div>
+
+      <!-- PDF Color Mode: Normal vs Inverted -->
+      <div class="space-y-2">
+        <label class="text-xs font-semibold uppercase tracking-wider text-muted">PDF Page Colors</label>
+        <div class="grid grid-cols-2 gap-2">
+          <button data-invert-choice="normal" class="invert-mode-btn py-2 px-3 rounded-xl border border-border bg-surface2 text-text text-xs font-semibold">Normal Colors</button>
+          <button data-invert-choice="inverted" class="invert-mode-btn py-2 px-3 rounded-xl border border-border bg-surface2 text-text text-xs font-semibold">Inverted (Dark)</button>
         </div>
       </div>
 
